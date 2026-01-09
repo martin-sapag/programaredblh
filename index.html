@@ -1,0 +1,493 @@
+<!doctype html>
+<html>
+<head><link rel="stylesheet" href="/index.css">
+</head>
+<body>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/"
+  }
+}
+</script>
+<!-- === INICIO DEL WIDGET DE SEGUIMIENTO (Copiar desde aquí) === -->
+
+<!-- 1. Dependencias Externas -->
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.23/jspdf.plugin.autotable.min.js"></script>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<!-- 2. Estilos del Contenedor -->
+<style>
+  /* Asegura que el contenedor tenga espacio y se vea correctamente */
+  #rlh-app-root {
+    width: 100%;
+    min-height: 600px; /* Altura mínima para que no desaparezca */
+    background-color: #f8fafc; /* Fondo gris muy claro */
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    border-radius: 0.5rem;
+    border: 1px solid #e2e8f0;
+    position: relative;
+    overflow: hidden; /* Evita desbordamientos */
+    isolation: isolate; /* Crea un nuevo contexto de apilamiento */
+  }
+  
+  /* Scrollbar personalizada para el widget */
+  #rlh-app-root ::-webkit-scrollbar { width: 8px; }
+  #rlh-app-root ::-webkit-scrollbar-track { background: #f1f1f1; }
+  #rlh-app-root ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+  #rlh-app-root ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+</style>
+
+<!-- 3. Contenedor Principal (Aquí se dibuja la App) -->
+<div id="rlh-app-root">
+    <div style="display: flex; justify-content: center; align-items: center; height: 300px; color: #64748b; font-family: sans-serif;">
+        <div style="text-align: center;">
+            <svg class="animate-spin h-8 w-8 text-teal-600 mx-auto mb-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            <p>Cargando sistema...</p>
+        </div>
+    </div>
+</div>
+
+<!-- 4. Lógica de la Aplicación -->
+<script type="text/babel">
+  (function() {
+    // --- 1. CONFIGURACIÓN INICIAL ---
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // Estados posibles del expediente
+    const RecordStatus = {
+      InProgress: 'En seguimiento',
+      Concluded: 'Concluido',
+    };
+
+    // --- 2. HOOKS Y UTILIDADES ---
+
+    // Hook para guardar datos en el navegador (LocalStorage)
+    function useLocalStorage(key, initialValue) {
+      const [storedValue, setStoredValue] = useState(() => {
+        try {
+          const item = window.localStorage.getItem(key);
+          return item ? JSON.parse(item) : initialValue;
+        } catch (error) {
+          console.error("Error leyendo localStorage:", error);
+          return initialValue;
+        }
+      });
+
+      const setValue = (value) => {
+        try {
+          const valueToStore = value instanceof Function ? value(storedValue) : value;
+          setStoredValue(valueToStore);
+          window.localStorage.setItem(key, JSON.stringify(valueToStore));
+        } catch (error) {
+          console.error("Error guardando en localStorage:", error);
+        }
+      };
+
+      return [storedValue, setValue];
+    }
+
+    // Formateador de fechas
+    const formatDate = (isoString) => {
+        if (!isoString) return '-';
+        return new Date(isoString).toLocaleString('es-AR', {
+          year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit'
+        });
+    };
+
+    // --- 3. ICONOS (SVG) ---
+    const PlusIcon = () => (
+      <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" /></svg>
+    );
+    const DownloadIcon = () => (
+      <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+    );
+    const FileTextIcon = () => (
+      <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+    );
+    const XIcon = () => (
+      <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+    );
+    const ToggleLeftIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M11 4a2 2 0 114 0v1a1 1 0 001 1h3a1 1 0 011 1v3a1 1 0 01-1 1h-1a2 2 0 100 4h1a1 1 0 011 1v3a1 1 0 01-1 1h-3a1 1 0 01-1-1v-1a2 2 0 10-4 0v1a1 1 0 01-1 1H7a1 1 0 01-1-1v-3a1 1 0 00-1-1H4a2 2 0 110-4h1a1 1 0 001-1V7a1 1 0 011-1h3a1 1 0 001-1V4z" /></svg>
+    );
+    const ToggleRightIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" /></svg>
+    );
+    const TrashIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2"><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+    );
+
+    // --- 4. COMPONENTES ---
+
+    const Header = () => (
+      <header className="bg-white shadow-md border-b border-teal-100 rounded-t-lg">
+        <div className="container mx-auto px-4 py-4 md:px-6">
+          <h1 className="text-xl md:text-2xl font-bold text-teal-700">Red de Leche Humana Neuquén</h1>
+          <p className="text-slate-500 text-sm">Programa 77 - Sistema de Seguimiento</p>
+        </div>
+      </header>
+    );
+
+    const RecordCard = ({ record, onOpenEdit, onToggleStatus, onExportPDF, onDelete }) => {
+      const isInProgress = record.status === RecordStatus.InProgress;
+
+      return (
+        <div className="bg-white rounded-lg shadow-lg hover:shadow-xl transition-all duration-300 flex flex-col h-full border border-slate-100">
+          <div className="p-5 flex-grow">
+            <div className="flex justify-between items-start mb-3">
+                <span className={`text-xs font-bold px-2 py-1 uppercase rounded-full tracking-wide ${isInProgress ? 'text-amber-700 bg-amber-100' : 'text-emerald-700 bg-emerald-100'}`}>
+                    {record.status}
+                </span>
+                <button onClick={() => onDelete(record.id)} className="text-slate-300 hover:text-red-500 transition-colors p-1" title="Eliminar">
+                    <TrashIcon />
+                </button>
+            </div>
+            <h3 className="text-lg font-bold text-slate-800 leading-tight mb-1" title={record.name}>{record.name}</h3>
+            <div className="text-sm font-mono text-slate-500 bg-slate-50 px-2 py-1 rounded inline-block mb-3 border border-slate-100">
+                {record.code}
+            </div>
+            <div className="text-xs text-slate-400 space-y-1">
+                <p>📅 {formatDate(record.createdAt)}</p>
+                <p>📝 {record.notes.length} nota(s)</p>
+            </div>
+          </div>
+          
+          <div className="bg-slate-50 p-2 border-t border-slate-100 grid grid-cols-3 gap-2">
+            <button onClick={() => onOpenEdit(record)} className="flex flex-col md:flex-row items-center justify-center gap-1 text-xs md:text-sm text-slate-600 hover:text-teal-600 font-medium p-2 rounded hover:bg-white transition-colors">
+              <FileTextIcon /> <span>Notas</span>
+            </button>
+            <button onClick={() => onExportPDF(record)} className="flex flex-col md:flex-row items-center justify-center gap-1 text-xs md:text-sm text-slate-600 hover:text-blue-600 font-medium p-2 rounded hover:bg-white transition-colors">
+              <DownloadIcon /> <span>PDF</span>
+            </button>
+            <button onClick={() => onToggleStatus(record.id)} className={`flex flex-col md:flex-row items-center justify-center gap-1 text-xs md:text-sm font-medium p-2 rounded hover:bg-white transition-colors ${isInProgress ? 'text-amber-600 hover:text-amber-700' : 'text-emerald-600 hover:text-emerald-700'}`}>
+              {isInProgress ? <ToggleLeftIcon /> : <ToggleRightIcon />} <span>Estado</span>
+            </button>
+          </div>
+        </div>
+      );
+    };
+
+    const RecordModal = ({ record, onClose, onSave, onAddNote }) => {
+      const [code, setCode] = useState('');
+      const [name, setName] = useState('');
+      const [newNote, setNewNote] = useState('');
+      const isCreateMode = !record;
+
+      // Cerrar con Escape
+      useEffect(() => {
+        const handleEscape = (e) => e.key === 'Escape' && onClose();
+        window.addEventListener('keydown', handleEscape);
+        return () => window.removeEventListener('keydown', handleEscape);
+      }, [onClose]);
+
+      const handleSave = () => {
+        if (name && code) onSave({ name, code });
+      };
+
+      const handleAddNoteClick = () => {
+        if (newNote.trim()) {
+            onAddNote(record.id, newNote.trim());
+            setNewNote('');
+        }
+      };
+
+      return (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-[100] flex justify-center items-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col animate-fade-in relative">
+            {/* Cabecera Modal */}
+            <header className="p-4 md:p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50 rounded-t-xl">
+              <h2 className="text-xl font-bold text-slate-800">
+                {isCreateMode ? '📂 Nuevo Expediente' : '📋 Detalle del Expediente'}
+              </h2>
+              <button onClick={onClose} className="text-slate-400 hover:text-slate-700 transition-colors p-1 rounded-full hover:bg-slate-200">
+                <XIcon />
+              </button>
+            </header>
+
+            {/* Cuerpo Modal */}
+            <main className="p-6 overflow-y-auto custom-scrollbar">
+              {isCreateMode ? (
+                <div className="space-y-5">
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1">Código del Expediente</label>
+                    <input autoFocus type="text" value={code} onChange={(e) => setCode(e.target.value)}
+                      className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none transition" placeholder="Ej: EXP-2023-001" />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold text-slate-700 mb-1">Nombre / Carátula</label>
+                    <input type="text" value={name} onChange={(e) => setName(e.target.value)}
+                      className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none transition" placeholder="Ej: Solicitud de insumos..." />
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-6">
+                  <div className="bg-slate-50 p-4 rounded-lg border border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+                      <div><span className="text-slate-500 block text-xs uppercase font-bold">Código</span> <span className="font-mono text-slate-800 text-lg">{record.code}</span></div>
+                      <div><span className="text-slate-500 block text-xs uppercase font-bold">Estado</span> <span className={`font-bold ${record.status === RecordStatus.InProgress ? 'text-amber-600' : 'text-emerald-600'}`}>{record.status}</span></div>
+                      <div className="sm:col-span-2"><span className="text-slate-500 block text-xs uppercase font-bold">Nombre</span> <span className="font-medium text-slate-800">{record.name}</span></div>
+                      <div><span className="text-slate-500 block text-xs uppercase font-bold">Creado</span> {formatDate(record.createdAt)}</div>
+                  </div>
+                  
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-800 mb-3 flex items-center gap-2">
+                        <FileTextIcon /> Notas de Seguimiento
+                    </h3>
+                    <div className="space-y-3 mb-4 max-h-64 overflow-y-auto pr-2">
+                        {record.notes.length === 0 && <p className="text-slate-400 italic text-sm text-center py-4">No hay notas registradas aún.</p>}
+                        {record.notes.slice().sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt)).map(note => (
+                            <div key={note.id} className="bg-white p-3 rounded-lg border border-slate-200 shadow-sm hover:border-teal-200 transition-colors">
+                                <p className="text-slate-700 whitespace-pre-wrap text-sm leading-relaxed">{note.content}</p>
+                                <p className="text-xs text-slate-400 text-right mt-2 border-t pt-2 border-slate-50">{formatDate(note.createdAt)}</p>
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
+                        <label className="block text-xs font-bold text-slate-500 mb-1 uppercase">Nueva gestión</label>
+                        <textarea rows="3" value={newNote} onChange={(e) => setNewNote(e.target.value)}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-md focus:ring-2 focus:ring-teal-500 focus:border-teal-500 outline-none text-sm"
+                            placeholder="Describa la gestión realizada..."
+                        ></textarea>
+                        <button onClick={handleAddNoteClick} disabled={!newNote.trim()}
+                            className="mt-2 w-full flex items-center justify-center gap-2 px-4 py-2 bg-teal-600 text-white text-sm font-bold rounded hover:bg-teal-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all">
+                            <PlusIcon /> Agregar Nota
+                        </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </main>
+
+            {/* Footer Modal */}
+            <footer className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-3 rounded-b-xl">
+                <button onClick={onClose} className="px-4 py-2 text-slate-600 font-medium hover:bg-slate-200 rounded transition-colors">Cancelar</button>
+                {isCreateMode && (
+                    <button onClick={handleSave} disabled={!name || !code}
+                    className="px-6 py-2 bg-teal-600 text-white font-bold rounded shadow-lg hover:bg-teal-700 hover:shadow-xl disabled:opacity-50 disabled:shadow-none transition-all">
+                    Guardar
+                    </button>
+                )}
+            </footer>
+          </div>
+        </div>
+      );
+    };
+
+    // --- 5. APP PRINCIPAL ---
+
+    const App = () => {
+      const [records, setRecords] = useLocalStorage('rlh_records_v1', []);
+      const [modalState, setModalState] = useState({ isOpen: false, record: null });
+      const [searchTerm, setSearchTerm] = useState('');
+
+      // Handlers
+      const openCreate = () => setModalState({ isOpen: true, record: null });
+      const openEdit = (record) => setModalState({ isOpen: true, record });
+      const closeModal = () => setModalState({ isOpen: false, record: null });
+
+      const saveRecord = ({ name, code }) => {
+        const newRecord = {
+          id: crypto.randomUUID(),
+          name, code,
+          createdAt: new Date().toISOString(),
+          status: RecordStatus.InProgress,
+          notes: [],
+        };
+        setRecords([newRecord, ...records]);
+        closeModal();
+      };
+
+      const addNote = (recordId, content) => {
+        const updatedRecords = records.map(r => {
+            if (r.id !== recordId) return r;
+            return {
+                ...r,
+                notes: [...r.notes, { id: crypto.randomUUID(), content, createdAt: new Date().toISOString() }]
+            };
+        });
+        setRecords(updatedRecords);
+        // Actualizar también el registro seleccionado en el modal para que se vea la nota nueva al instante
+        if (modalState.record && modalState.record.id === recordId) {
+            setModalState(prev => ({
+                ...prev,
+                record: updatedRecords.find(r => r.id === recordId)
+            }));
+        }
+      };
+
+      const toggleStatus = (id) => {
+        setRecords(records.map(r => r.id === id ? { ...r, status: r.status === RecordStatus.InProgress ? RecordStatus.Concluded : RecordStatus.InProgress } : r));
+      };
+
+      const deleteRecord = (id) => {
+        if(window.confirm('⚠️ ¿Eliminar expediente?\nEsta acción borrará el expediente y todas sus notas permanentemente.')) {
+            setRecords(records.filter(r => r.id !== id));
+        }
+      };
+
+      // Exportaciones PDF
+      const generatePDF = (title, headers, data, fileName) => {
+        try {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            doc.setFontSize(18);
+            doc.setTextColor(13, 148, 136); // Teal color
+            doc.text(title, 14, 22);
+            doc.setFontSize(10);
+            doc.setTextColor(100);
+            doc.text(`Generado el: ${new Date().toLocaleString()}`, 14, 28);
+
+            doc.autoTable({
+                head: [headers],
+                body: data,
+                startY: 35,
+                theme: 'grid',
+                headStyles: { fillColor: [13, 148, 136] }, // Teal
+                styles: { fontSize: 9, cellPadding: 3 },
+            });
+            doc.save(fileName);
+        } catch (e) {
+            alert("Error generando PDF. Asegúrese de tener conexión a internet para cargar las librerías.");
+            console.error(e);
+        }
+      };
+
+      const exportSummary = () => {
+        const headers = ["Código", "Nombre", "Creación", "Estado", "Notas"];
+        const data = records.map(r => [r.code, r.name, formatDate(r.createdAt), r.status, r.notes.length]);
+        generatePDF("Resumen de Expedientes - RLH", headers, data, "resumen_expedientes.pdf");
+      };
+
+      const exportIndividual = (record) => {
+        const headers = ["Fecha", "Detalle de la Gestión"];
+        const data = record.notes.map(n => [formatDate(n.createdAt), n.content]);
+        
+        // Encabezado manual para el expediente individual
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        
+        // Título
+        doc.setFontSize(20);
+        doc.setTextColor(13, 148, 136);
+        doc.text("Expediente: " + record.code, 14, 20);
+        
+        // Info principal
+        doc.setFontSize(11);
+        doc.setTextColor(0);
+        doc.text(`Carátula: ${record.name}`, 14, 30);
+        doc.text(`Estado: ${record.status}`, 14, 38);
+        doc.text(`Fecha Inicio: ${formatDate(record.createdAt)}`, 14, 46);
+
+        // Tabla de notas
+        doc.autoTable({
+            head: [headers],
+            body: data,
+            startY: 55,
+            theme: 'striped',
+            headStyles: { fillColor: [13, 148, 136] },
+            columnStyles: { 0: { cellWidth: 40 } } // Fecha más angosta
+        });
+        
+        doc.save(`Expediente_${record.code}.pdf`);
+      };
+
+      // Filtros
+      const filtered = useMemo(() => {
+        const lower = searchTerm.toLowerCase();
+        return records.filter(r => r.name.toLowerCase().includes(lower) || r.code.toLowerCase().includes(lower));
+      }, [records, searchTerm]);
+
+      return (
+        <div className="pb-10 relative">
+          <Header />
+          
+          <main className="container mx-auto p-4 md:p-6 lg:px-8 mt-4">
+            
+            {/* Barra de Acciones */}
+            <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 mb-8 flex flex-col md:flex-row gap-4 items-center justify-between">
+                <div className="w-full md:w-1/2 relative">
+                    <input 
+                        type="text" 
+                        placeholder="🔍 Buscar por código o nombre..." 
+                        value={searchTerm}
+                        onChange={e => setSearchTerm(e.target.value)}
+                        className="w-full pl-4 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-teal-500 outline-none transition"
+                    />
+                </div>
+                <div className="flex gap-3 w-full md:w-auto">
+                    <button onClick={exportSummary} className="flex-1 flex justify-center items-center gap-2 px-5 py-3 bg-slate-800 text-white font-medium rounded-lg hover:bg-slate-900 transition shadow">
+                        <DownloadIcon /> <span className="hidden sm:inline">Exportar Resumen</span>
+                    </button>
+                    <button onClick={openCreate} className="flex-1 flex justify-center items-center gap-2 px-5 py-3 bg-teal-600 text-white font-bold rounded-lg hover:bg-teal-700 transition shadow hover:shadow-lg hover:-translate-y-0.5 transform">
+                        <PlusIcon /> <span>Nuevo</span>
+                    </button>
+                </div>
+            </div>
+
+            {/* Grid de Resultados */}
+            {records.length === 0 ? (
+                <div className="text-center py-20 bg-white rounded-xl border border-dashed border-slate-300">
+                    <div className="text-6xl mb-4">📂</div>
+                    <h3 className="text-xl font-bold text-slate-700">No hay expedientes registrados</h3>
+                    <p className="text-slate-500 mt-2">Comience creando uno nuevo con el botón verde.</p>
+                </div>
+            ) : filtered.length === 0 ? (
+                <div className="text-center py-10">
+                    <p className="text-slate-500">No se encontraron resultados para "{searchTerm}"</p>
+                </div>
+            ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                    {filtered.map(record => (
+                        <RecordCard 
+                            key={record.id} 
+                            record={record} 
+                            onOpenEdit={openEdit}
+                            onToggleStatus={() => toggleStatus(record.id)}
+                            onDelete={deleteRecord}
+                            onExportPDF={exportIndividual}
+                        />
+                    ))}
+                </div>
+            )}
+          </main>
+
+          {/* Modal Overlay */}
+          {modalState.isOpen && (
+            <RecordModal 
+                record={modalState.record} 
+                onClose={closeModal} 
+                onSave={saveRecord}
+                onAddNote={addNote}
+            />
+          )}
+        </div>
+      );
+    };
+
+    // --- 6. MONTAJE DE LA APP ---
+    // Buscamos el div con el ID correcto
+    const container = document.getElementById('rlh-app-root');
+    if (container) {
+        const root = ReactDOM.createRoot(container);
+        root.render(<App />);
+    } else {
+        console.error("No se encontró el contenedor #rlh-app-root");
+    }
+
+  })();
+</script>
+<!-- === FIN DEL WIDGET === -->
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>

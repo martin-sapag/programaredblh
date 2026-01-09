@@ -1,0 +1,5 @@
+{
+  "name": "Seguimiento de Expedientes - Red de Leche Humana Neuquén",
+  "description": "Una aplicación para el seguimiento de notas y expedientes del Programa 77 de la Red de Leche Humana de Neuquén. Permite registrar, gestionar y exportar información de seguimiento.",
+  "requestFramePermissions": []
+}
